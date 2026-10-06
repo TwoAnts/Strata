@@ -100,10 +100,14 @@ class ThinkEosBanTests(unittest.TestCase):
         # #9245: think_eos_ban is now True by default; explicit False disables the retry.
         self.assertTrue(self.svc.think_eos_ban)
         self.svc.think_eos_ban = False
+        # With the ban off nothing is biased.  The stop sampled mid-thinking is the marker the
+        # thought quotes: on this tree the local quoted-marker patch writes it back and the turn
+        # goes on from there (one more pass, then the answer), instead of ending at the EOS.
         c = self.chat()
-        self.assertEqual(len(self.engine.prompts), 1)
-        self.assertNotIn("logit_bias", self.engine.samplings[0] or {})
-        self.assertFalse(c["message"].get("content"))
+        self.assertEqual(len(self.engine.prompts), 2)
+        for s_ in self.engine.samplings:
+            self.assertNotIn("logit_bias", s_ or {})
+        self.assertEqual(c["message"]["content"], "The answer.")
         self.assertEqual(c["finish_reason"], "stop")
 
     def test_normal_thinking_turn_stays_single_pass_and_unbiased(self):
