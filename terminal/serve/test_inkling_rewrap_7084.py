@@ -124,7 +124,9 @@ class Rewrap(BudgetCase):
 class OtherFamiliesKeepTheirBudgetSpentOnce(unittest.TestCase):
     def test_the_rule_is_inkling_only(self):
         text = (ROOT / "serve" / "server.py").read_text(encoding="utf-8")
-        i = text.index("                        if wrap:\n                            wraps += 1")
+        # (this tree nests the wrap branch under the quoted-marker `else:` - one indent deeper than
+        # the upstream shape this scan was written against; the scan asks the same question)
+        i = text.index("                            if wrap:\n                                wraps += 1")
         self.assertIn("if self.inkling", text[i:i + 900])
         self.assertIn("budget = st[\"thinking_budget\"] = None", text[i:i + 1400])      # the other families: cleared as before
 
