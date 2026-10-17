@@ -28686,6 +28686,25 @@ int main(int argc, char** argv) {
                     } else {
                         live = bs[(size_t) slot_source].ids;
                     }
+                    // a batch slot carries at most one checkpoint of its conversation: the spread the read
+                    // laid along the chain survives only on the parked copy.  Hand those survivors back, or
+                    // every main-chain switch that returns through a slot starves the truncate-park ladder
+                    // and the next cross-slot mount down to a single point.  Text only for now: an empty
+                    // image list never matches a checkpoint that carries image keys.  STRATA_POOL_RESTORE=0
+                    // turns the return off.
+                    static const bool pool_restore = [] {
+                        const char* v = std::getenv("STRATA_POOL_RESTORE");
+                        return v == nullptr || std::atoi(v) != 0;
+                    }();
+                    if (pool_restore && !bs[(size_t) slot_source].img) {
+                        const size_t merged = conversations.merge_pool(
+                            ids, std::vector<strata::core::ConversationImageKey>{},
+                            bs[(size_t) slot_source].cvec, checks);
+                        if (merged)
+                            std::fprintf(stderr, "strata serve: conversation cache: returned %zu checkpoint(s) "
+                                         "of this conversation from the parked copy to the slot-mounted chain\n",
+                                         merged);
+                    }
                     // The merge above does not go through the path that applies the budgets (only pushing a new
                     // checkpoint does), so the chain can grow past the --prompt-cache count: the chain is what a
                     // parked conversation's image carries, so it decides how much host memory the serve holds.
