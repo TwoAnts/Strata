@@ -13,6 +13,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+
 #include <cstdlib>
 #include <deque>
 #include <functional>
@@ -252,6 +253,10 @@ struct SavedConversation {
     std::shared_ptr<void> pending;
     // STRATA_CKPT_ASYNC: the same for the background copy that fills `live.gdn` (the park's running state)
     std::shared_ptr<void> live_pending;
+    // STRATA_CLASS_POLICY: the serve-side traffic class of this conversation (0 = a class known to
+    // never come back, 1 = unknown/growing (the default), 2 = proven reuse).  It parks with the image:
+    // evict_oldest() sacrifices dead-class entries first under policy=2, age only breaks the tie.
+    int cls = 1;
 
     /// Holds a pinned shared prefix (see ConversationCheckpoint::pinned): the parked-conversation budget keeps it.
     bool pinned() const {
@@ -617,6 +622,18 @@ public:
             }
             last_guarded_ = 0;
         }
+    }
+
+    // STRATA_CLASS_POLICY (see serve/class_profile.py): 0 = off, age-first sacrifice (as always).
+    // 1 = the park path in generate.cpp refuses to park a conversation served by a known-dead class
+    // (cls=0); 2 = evict_oldest() additionally sacrifices dead-class entries before proven-reuse ones,
+    // age breaking ties.  Read once: a switch for a restart, not for flipping mid-run.
+    static int class_policy() {
+        static const int p = [] {
+            const char* e = std::getenv("STRATA_CLASS_POLICY");
+            return e ? std::max(0, std::min(2, std::atoi(e))) : 0;
+        }();
+        return p;
     }
 
     // Reserve before allocating a snapshot. held is an incoming image removed
@@ -1117,15 +1134,26 @@ private:
     }
 
     size_t pick_victim(bool by_bytes) const noexcept {
+        // STRATA_CLASS_POLICY=2 (local class profile): the traffic class goes first - the family that
+        // never returns is sacrificed before the family that proves reuse every day, whatever their
+        // ages (and the age order is untouched when no entry carries a class - every default cls is the
+        // same value).  With GDSF on it stays the last tie-break after score and touch time.
+        const bool by_class = class_policy() >= 2;
         size_t best_idx = SIZE_MAX;
         double best_score = 0.0;
         uint64_t best_touched = 0;
         for (size_t i = 0; i < entries_.size(); ++i) {
             if (entries_[i].pinned() || sticky(i)) continue;
-            if (!gdsf_) return i;
+            if (!gdsf_) {
+                if (!by_class) return i;
+                if (best_idx == SIZE_MAX || entries_[i].cls < entries_[best_idx].cls) best_idx = i;
+                continue;
+            }
             const double score = gdsf_score(i, by_bytes);
             if (best_idx == SIZE_MAX || score < best_score ||
-                (score == best_score && entries_[i].gdsf_touched < best_touched)) {
+                (score == best_score && entries_[i].gdsf_touched < best_touched) ||
+                (by_class && score == best_score && entries_[i].gdsf_touched == best_touched &&
+                 entries_[i].cls < entries_[best_idx].cls)) {
                 best_idx = i;
                 best_score = score;
                 best_touched = entries_[i].gdsf_touched;
@@ -1209,6 +1237,7 @@ private:
     }
     bool sticky(size_t i) const noexcept {
         return (entries_[i].pinned() && i == newest_pinned()) || (guarded_ != 0 && serials_[i] == guarded_);
+
     }
     void erase(size_t index) {
         entries_.erase(entries_.begin() + (std::ptrdiff_t) index);
