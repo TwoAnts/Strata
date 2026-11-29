@@ -555,6 +555,11 @@ CLASS_POLICY = max(0, min(2, int(os.environ.get("STRATA_CLASS_POLICY", "0") or 0
 # it blocked once the socket buffers are full - and that thread holds the engine's turn.  A write that makes no progress
 # for this long ends the request as a disconnect (the engine is stopped, the turn given back).  0: no limit, as before.
 STREAM_WRITE_TIMEOUT_S = float(os.environ.get("STRATA_STREAM_WRITE_TIMEOUT_S", "60") or 0)
+# our patch: monitor record text cap (chars per field). default = upstream 262144;
+# STRATA_RECORD_CAP raises it so a big request body survives whole in /api/requests.
+def _record_cap():
+    return max(262144, int(os.environ.get("STRATA_RECORD_CAP") or 262144))
+RECORD_CAP = _record_cap()
 # Reads that had no timeout (#1317).  A blocking read of the image encoder's pipe or of the engine's READY line that
 # never returned held the request turn for good: the engine then sat idle in its command loop, so no watchdog could
 # fire and every later request queued behind it (the "lost step" class of #481).  Generous on purpose: a cold model
@@ -5645,7 +5650,7 @@ class Service:
         return getattr(self.engine, "prefill_tok_s_mean", None) if reading else 0.0
 
     @staticmethod
-    def _bounded_pretty_json(obj, limit: int = 262144) -> tuple[str, bool]:
+    def _bounded_pretty_json(obj, limit: int = RECORD_CAP) -> tuple[str, bool]:
         parts: list[str] = []
         total = 0
         stop_at = limit + 1
@@ -7890,7 +7895,7 @@ def make_handler(svc: Service):
             if self.record is not None:
                 if len(body) > 1_048_576:
                     raw = body[:1_048_576].decode("utf-8", errors="replace")
-                    resp_text, resp_truncated = raw[:262144], True
+                    resp_text, resp_truncated = raw[:RECORD_CAP], True
                 else:
                     resp_text, resp_truncated = svc._bounded_pretty_json(obj)
                 with svc.status_lock:
@@ -8805,10 +8810,10 @@ def make_handler(svc: Service):
                             for name, value in (("output", content), ("reasoning", reasoning)):
                                 if value:
                                     cur = self.record[name]
-                                    if len(cur) >= 262144:
+                                    if len(cur) >= RECORD_CAP:
                                         self.record[name + "_truncated"] = True
-                                    elif len(cur) + len(value) > 262144:
-                                        self.record[name] = cur + value[:262144 - len(cur)]
+                                    elif len(cur) + len(value) > RECORD_CAP:
+                                        self.record[name] = cur + value[:RECORD_CAP - len(cur)]
                                         self.record[name + "_truncated"] = True
                                     else:
                                         self.record[name] += value
@@ -10231,12 +10236,14 @@ def _main(argv=None, *, lifecycle_event=None, interrupt_exit_code: int = 0) -> i
     # the run config's env block feeds the ENGINE's environment; the traffic-class switches (serve/class_profile.py)
     # must be visible to serve itself too, and the unit should not carry a knob that lives in the run config:
     # mirror it into our own environment and re-read CLASS_POLICY (import-time, before the config was in hand)
-    for _k in ("STRATA_CLASS_POLICY", "STRATA_CLASS_PROFILE_MAX", "STRATA_CLASS_PROFILE_PATH"):
+    for _k in ("STRATA_CLASS_POLICY", "STRATA_CLASS_PROFILE_MAX", "STRATA_CLASS_PROFILE_PATH", "STRATA_RECORD_CAP"):
         _v = (cfg.get("env") or {}).get(_k)
         if _v is not None:
             os.environ[_k] = str(_v)
     global CLASS_POLICY
     CLASS_POLICY = max(0, min(2, int(os.environ.get("STRATA_CLASS_POLICY", "0") or 0)))
+    global RECORD_CAP
+    RECORD_CAP = _record_cap()
 
     svc = Service(engine, tok, ChatTemplate(tpl if tpl.exists() else ROOT / "serve/chat_template.jinja"),
                   model_name=default_model_name(cfg), vision=vision,
