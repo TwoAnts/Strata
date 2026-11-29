@@ -78,6 +78,7 @@ add_library(q4lite_core STATIC
   ${engine_root}/src/spec/suffix_drafter.cpp)
 target_include_directories(q4lite_core PUBLIC ${engine_root}/include ${_zstd_inc})
 target_link_libraries(q4lite_core PUBLIC ${_zstd_link} Threads::Threads)
+target_compile_definitions(q4lite_core PUBLIC STRATA_GGUF_MAIN_DISABLED)   # the standalone build links gguf_reader.cpp into q4lite_core: the strata-gguf tool main() would collide with q4_main
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$" AND NOT MSVC)
   set_source_files_properties(${engine_root}/src/quant/sk_codecs.cpp PROPERTIES COMPILE_OPTIONS "-mavx2;-mfma;-mf16c")
   if(Q4LITE_RDNA23_AVX512)
