@@ -553,6 +553,11 @@ CLASS_POLICY = max(0, min(2, int(os.environ.get("STRATA_CLASS_POLICY", "0") or 0
 # it blocked once the socket buffers are full - and that thread holds the engine's turn.  A write that makes no progress
 # for this long ends the request as a disconnect (the engine is stopped, the turn given back).  0: no limit, as before.
 STREAM_WRITE_TIMEOUT_S = float(os.environ.get("STRATA_STREAM_WRITE_TIMEOUT_S", "60") or 0)
+# our patch: monitor record text cap (chars per field). default = upstream 262144;
+# STRATA_RECORD_CAP raises it so a big request body survives whole in /api/requests.
+def _record_cap():
+    return max(262144, int(os.environ.get("STRATA_RECORD_CAP") or 262144))
+RECORD_CAP = _record_cap()
 # Reads that had no timeout (#1317).  A blocking read of the image encoder's pipe or of the engine's READY line that
 # never returned held the request turn for good: the engine then sat idle in its command loop, so no watchdog could
 # fire and every later request queued behind it (the "lost step" class of #481).  Generous on purpose: a cold model
@@ -5577,7 +5582,7 @@ class Service:
                   "started_at": time.time(), "state": "queued", "stream": bool(req.get("stream")),
                   "response_format": (req.get("response_format") or {}).get("type")
                   if isinstance(req.get("response_format"), dict) else None,
-                  "input": raw[:262144], "input_truncated": len(raw) > 262144,
+                  "input": raw[:RECORD_CAP], "input_truncated": len(raw) > RECORD_CAP,
                   "output": "", "reasoning": "", "output_truncated": False, "reasoning_truncated": False,
                   "queue_s": 0.0, "load_s": 0.0, "first_token_s": None,
                   "_clock": time.perf_counter()}
@@ -7777,7 +7782,7 @@ def make_handler(svc: Service):
                 with svc.status_lock:
                     self.record["http_status"] = code
                     raw = json.dumps(obj, ensure_ascii=False, indent=2)
-                    self.record.update(response=raw[:262144], response_truncated=len(raw) > 262144)
+                    self.record.update(response=raw[:RECORD_CAP], response_truncated=len(raw) > RECORD_CAP)
                     for key in ("error", "usage", "timings"):
                         if key in obj:
                             self.record[key] = obj[key]
@@ -8685,8 +8690,8 @@ def make_handler(svc: Service):
                             for name, value in (("output", content), ("reasoning", reasoning)):
                                 if value:
                                     combined = self.record[name] + value
-                                    self.record[name] = combined[:262144]
-                                    self.record[name + "_truncated"] |= len(combined) > 262144
+                                    self.record[name] = combined[:RECORD_CAP]
+                                    self.record[name + "_truncated"] |= len(combined) > RECORD_CAP
                             if usage:
                                 self.record["usage"] = usage
                             if timings:
@@ -10045,12 +10050,14 @@ def _main(argv=None, *, lifecycle_event=None, interrupt_exit_code: int = 0) -> i
     # the run config's env block feeds the ENGINE's environment; the traffic-class switches (serve/class_profile.py)
     # must be visible to serve itself too, and the unit should not carry a knob that lives in the run config:
     # mirror it into our own environment and re-read CLASS_POLICY (import-time, before the config was in hand)
-    for _k in ("STRATA_CLASS_POLICY", "STRATA_CLASS_PROFILE_MAX", "STRATA_CLASS_PROFILE_PATH"):
+    for _k in ("STRATA_CLASS_POLICY", "STRATA_CLASS_PROFILE_MAX", "STRATA_CLASS_PROFILE_PATH", "STRATA_RECORD_CAP"):
         _v = (cfg.get("env") or {}).get(_k)
         if _v is not None:
             os.environ[_k] = str(_v)
     global CLASS_POLICY
     CLASS_POLICY = max(0, min(2, int(os.environ.get("STRATA_CLASS_POLICY", "0") or 0)))
+    global RECORD_CAP
+    RECORD_CAP = _record_cap()
 
     svc = Service(engine, tok, ChatTemplate(tpl if tpl.exists() else ROOT / "serve/chat_template.jinja"),
                   model_name=default_model_name(cfg), vision=vision,
