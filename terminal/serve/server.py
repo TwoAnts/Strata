@@ -1637,7 +1637,8 @@ class StrataEngine:
         one-shot / 1 unknown or growing / 2 proven reuse) so the engine parks by class.  No table or
         policy 0: no key, the request is exactly as before.  Engines before the cls key skip unknown keys,
         so a new serve against an old engine is equally as before."""
-        if CLASS_PROFILE is None or CLASS_POLICY < 1:
+        if CLASS_PROFILE is None or CLASS_POLICY < 1 or getattr(self, "q4s_engine", False):
+            # q4s (strata-q4-lite): the strict GEN protocol answers `ERR unsupported key cls` - no class tagging
             return ""
         return f" cls={CLASS_PROFILE.priority(prompt)}"
 
