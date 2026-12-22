@@ -6752,7 +6752,7 @@ __global__ void __launch_bounds__(256) dense_i8_tc_k256_cpasync_kernel(
 #endif
 }
 
-#if !defined(__HIPCC__) && STRATA_DENSE_I8_SM80
+#if !defined(__HIPCC__)   // local patch (volta link): the kernels stay defined on every arch - the launcher below names them in its stub on sm_60/sm_70 too, upstream 0.2.37 fenced the definitions with the sm_80 macro and broke the Volta link; the runtime gate (maj < 8 -> false) keeps them from ever running there
 namespace {
 // ---- Row-Scaled W8A8 Dense Trunk Verify (mma.sync.m16n8k32, zero inner-loop scale multiplies, cp.async.cg + PDL) ----
 __device__ __forceinline__ void w8a8_cp_async16(void* smem_dst, const void* gmem_src) {
