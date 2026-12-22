@@ -3951,14 +3951,20 @@ class Vision:
     def restart(self):
         """Start the encoder again after an unload (or if it died); the cache of encoded images is kept."""
         with self.lock:
-            if self.proc is not None:
-                try:
-                    self.proc.kill()
-                except OSError:
-                    pass
-            self.proc = None
-            self.stopped = True
-            self._start()
+            self._restart_locked()
+
+    def _restart_locked(self):
+        """restart() for a caller that already holds self.lock (encode, #5755): the lock is not
+        reentrant, so the lock the upstream restart took inside encode's own section deadlocked there
+        on every picture after the reader's folder returned."""
+        if self.proc is not None:
+            try:
+                self.proc.kill()
+            except OSError:
+                pass
+        self.proc = None
+        self.stopped = True
+        self._start()
 
     @staticmethod
     def load(source: str) -> bytes:
@@ -4166,7 +4172,7 @@ class Vision:
         key = hashlib.sha256(data).hexdigest()[:32]
         with self.lock:
             if self._ensure_dir() and self.alive():
-                self.restart()              # #5755: that reader's cwd is the removed folder, so the file written below is
+                self._restart_locked()      # #5755: that reader's cwd is the removed folder, so the file written below is
                                             # invisible to it and every picture would fail until the server is restarted
             if key in self.cache:
                 self.cache[key] = self.cache.pop(key)                  # most recently used last
