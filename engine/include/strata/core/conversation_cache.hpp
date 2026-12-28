@@ -408,6 +408,14 @@ public:
     /// What the cache holds in RAM: its images, the retained K/V and the pool's idle bytes
     size_t resident_bytes() const { return bytes() + pool_idle_bytes(); }
     size_t size() const { return entries_.size(); }
+    /// --conversation-cache-class-cap: how many parked entries belong to this serve traffic class
+    /// (SavedConversation::cls).  Layer-split stage images ride with their entry: one parked conversation
+    /// costs one slot whatever its shape.
+    size_t count_class(int cls) const {
+        size_t n = 0;
+        for (const auto& e : entries_) if (e.cls == cls) ++n;
+        return n;
+    }
     size_t evictions() const { return evictions_; }
     // the longest parked conversation, in tokens (--kv-grow keeps the K/V that long while it could be restored)
     int64_t longest_tokens() const {
