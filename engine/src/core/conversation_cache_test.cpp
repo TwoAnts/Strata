@@ -67,6 +67,23 @@ struct ThrowingPool : SegmentPoolBudget {
     }
 };
 
+void class_cap_counting() {
+    // --conversation-cache-class-cap: count_class() reports how many parked entries belong to one
+    // serve traffic class, so the park admission gate can cap the unproven class alone.
+    ConversationCache cache(1u << 30, 8);
+    check(cache.count_class(1) == 0, "class cap: an empty cache counts nothing");
+    SavedConversation a = image({1, 2, 3});
+    SavedConversation b = image({4, 5, 6}); b.cls = 2;
+    SavedConversation d = image({7, 8, 9}); d.cls = 0;
+    check(cache.put(std::move(a)) && cache.put(std::move(b)) && cache.put(std::move(d)),
+          "class cap: one entry of each class parks");
+    check(cache.count_class(1) == 1, "class cap: the unproven class counts");
+    check(cache.count_class(2) == 1, "class cap: the proven class counts");
+    check(cache.count_class(0) == 1, "class cap: the dead class counts");
+    check(cache.count_class(7) == 0, "class cap: an absent class counts nothing");
+    check(cache.size() == 3, "class cap: counting does not disturb the cache");
+}
+
 void pool_reclaim_allocation_failure() {
     constexpr size_t budget = 1u << 20, held = 256;
     ThrowingPool pool;
@@ -1944,5 +1961,6 @@ int main() {
     }
 
         gdsf_eviction_policy();
+        class_cap_counting();
     std::printf("conversation_cache_test: %d checks passed\n", checks);
 }

@@ -1404,6 +1404,18 @@ struct Options {
 #endif
     int64_t conversation_cache_mib = -1; // host RAM for independent conversations; -1: not given, --serve sizes it from the free RAM (#3493), 0: off
     int conversation_cache_slots = 4;
+    /// STRATA_CLASS_CAP=N: at most N parked conversations may belong to serve's unproven traffic class
+    /// (cls=1, families the class profile has not yet scored into reuse or death).  The proven-reuse
+    /// chains (cls=2) take no cap - the slots stay for the conversations that demonstrably come back -
+    /// and dead classes (cls=0) are already refused at park under STRATA_CLASS_POLICY>=1.
+    /// 0 (default): no cap.  Env-only, like STRATA_PARK_TRUNCATE and the STRATA_CLASS_* family: one
+    /// entry point, no flag/env split to disagree with itself.
+    int conversation_cache_class_cap = [] {
+        const char* v = std::getenv("STRATA_CLASS_CAP");
+        if (!v || !v[0]) return 0;
+        const int n = std::atoi(v);
+        return n < 0 ? 0 : (n > INT32_MAX ? INT32_MAX : n);
+    }();
     int conversation_cache_swap_block_mib = strata::core::conversation_cache_swap_default_block_mib;
     int64_t conversation_cache_min_free_mib = 2560;
     /// --serve: park only conversations of at least this many tokens.  Every parked conversation costs one of
@@ -18837,6 +18849,19 @@ int main(int argc, char** argv) {
                 for (const size_t n : gone)
                     std::fprintf(stderr, "strata serve: conversation cache: dropped superseded snapshot %zu tokens (extended by %zu)\n",
                                  n, src.ids.size());
+            }
+            // --conversation-cache-class-cap N: every family serve has not scored yet starts at cls=1, and
+            // a client that keeps forking new conversations (subagents, benchmarks, one-shot tools) can fill
+            // all the parked slots before any of them earns cls=2.  Cap how many entries the unproven class
+            // may hold so the proven-reuse chains keep slots and budget; the refusal is the same non-error
+            // skip as the dead-class one above - the conversation is re-read on its next turn.  Placed after
+            // drop_superseded() so this conversation's own older copies have already given their slots back.
+            if (o.conversation_cache_class_cap > 0 && park_cls == 1 &&
+                (int) conversations.count_class(1) >= o.conversation_cache_class_cap) {
+                std::fprintf(stderr, "strata serve: conversation cache: skip parking (%zu tokens, the unproven-class "
+                                     "cap of %d is full; parked=%zu)\n",
+                             src.ids.size(), o.conversation_cache_class_cap, conversations.size());
+                return true;
             }
             // A layer split parks one image per stage: the first stage's (with the draft layer's K/V) and one per
             // later stage (without it - the draft ring is saved once).  The checkpoints are MOVED apart into their
