@@ -9839,7 +9839,8 @@ class Service:
                                             # thinking that stopped early: when #1053's opt-in close retry is armed
                                             # and unused it owns that case (STR-B006's one-continuation ordering);
                                             # the local mechanism keeps it only with the retry off or already spent.
-                                            to_close_retry = (not parser.unclosed_code
+                                            to_close_retry = (not raw
+                                                              and not parser.unclosed_code
                                                               and self.reasoning_close_retry and not close_retried
                                                               and thinking and not answered
                                                               and (stops is None or stops.hit is None)
