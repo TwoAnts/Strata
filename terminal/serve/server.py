@@ -6452,6 +6452,24 @@ class RawCompletionParser:
         self.buf = ""
         self.pending = []
         self.rescued = self.refused = self.unread = 0
+        # The quoted-marker patch's _run reads these off whichever parser it holds.  A raw completion
+        # has no chat structure: markers are never quoted, no code block is left open, no tool argument
+        # is repaired, no stray closer is dropped, and there is no track to reset.  Features stay off.
+        self.quoted_marker = False
+        self.unclosed_code = False
+        self.notes = []
+        self.stray_think = 0
+
+    @property
+    def has_tool_markup_to_finalize(self):
+        return False
+
+    def _reset_track(self):
+        pass
+
+    def feed_token(self, piece, *, is_special: bool = False):
+        # is_special is meaningless here: feed() already finds the think end inside the text.
+        return self.feed(piece)
 
     @property
     def clean(self):
