@@ -9827,7 +9827,9 @@ class Service:
                                         text = self.stop_texts.get(t, "")
                                         if text and parser.quoted_marker:
                                             quoted, closed = text, True
-                                        elif text and (parser.unclosed_code or parser.state == "reasoning"):
+                                        # A raw completion has no chat structure for a marker to be quoted in:
+                                        # its stop token ends the turn, as upstream's RawCompletionParser path does.
+                                        elif not raw and text and (parser.unclosed_code or parser.state == "reasoning"):
                                             # Shape 3's one exception: thinking that repeats whole passages is a
                                             # loop running on until the model writes its own end, not a marker the
                                             # thought mentions - #728's recovery and the thinking budget are the
